@@ -11,17 +11,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <style>
-  @font-face{
-    font-family: "NeoDunggeunmo";
-    src: url("fonts/neodgm.woff2") format("woff2");
-    font-weight: normal; font-style: normal; font-display: swap;
-  }
-  @font-face{
-    font-family: "NeoDunggeunmo Code";
-    src: url("fonts/neodgm_code.woff2") format("woff2");
-    font-weight: normal; font-style: normal; font-display: swap;
-  }
   :root{
+    --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --bg: #E7F7F8;
     --card: #FFFFFF;
     --text: #1F2E2A;
@@ -46,11 +37,12 @@
     margin:0; padding:0;
     background: var(--bg);
     color: var(--text);
-    font-family: "NeoDunggeunmo", -apple-system, sans-serif;
+    font-family: var(--font-system);
     -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
-  .mono{ font-family: "NeoDunggeunmo Code", monospace; }
+  button, input, select, textarea{ font-family: inherit; }
+  .mono{ font-family: var(--font-system); }
   #app{
     max-width: 640px;
     margin: 0 auto;
@@ -325,7 +317,7 @@
   .donut-callouts{ position:absolute; inset:0; pointer-events:none; }
   .donut-center-label{
     position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-    font-family:"NeoDunggeunmo Code", monospace; font-weight:700; font-size:15px;
+    font-family:var(--font-system); font-weight:700; font-size:15px;
     color: var(--text); pointer-events:none;
   }
   .donut-callout{
@@ -417,7 +409,7 @@
 
   .amount-input{
     width:100%; border:none; background:none; text-align:center;
-    font-family:"NeoDunggeunmo Code", monospace; font-size:40px; font-weight:700;
+    font-family:var(--font-system); font-size:40px; font-weight:700;
     color: var(--text); padding: 8px 0 20px; outline:none;
   }
   .amount-input::placeholder{ color: var(--border); }
@@ -1511,8 +1503,9 @@ let dayEntriesMeasureCtx = null;
 function fitDayEntriesFontSize(dayParts) {
   if (dayParts.length === 0) return DAY_ENTRIES_FONT_CANDIDATES[0];
   if (!dayEntriesMeasureCtx) dayEntriesMeasureCtx = document.createElement("canvas").getContext("2d");
+  const fontFamily = getComputedStyle(document.body).fontFamily;
   for (const size of DAY_ENTRIES_FONT_CANDIDATES) {
-    dayEntriesMeasureCtx.font = `600 ${size}px NeoDunggeunmo`;
+    dayEntriesMeasureCtx.font = `600 ${size}px ${fontFamily}`;
     const widestPart = Math.max(...dayParts.map(p => dayEntriesMeasureCtx.measureText(p.text).width));
     if (widestPart <= DAY_ENTRIES_SAFE_WIDTH) return size;
   }
