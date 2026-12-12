@@ -16,11 +16,19 @@ export function validSubscription(subscription) {
   } catch { return false; }
 }
 export function validEvent(body) {
-  return validId(body.eventId) && validId(body.deviceId) && Object.hasOwn(TYPES, body.type) && Object.hasOwn(LEDGERS, body.ledgerId);
+  const details = body.details;
+  const validDetails = details === undefined || (details && typeof details.amount === "number" &&
+    Number.isFinite(details.amount) && details.amount > 0 && details.amount <= Number.MAX_SAFE_INTEGER &&
+    Object.hasOwn(LEDGERS, details.payer) && typeof details.memo === "string" && details.memo.length <= 80);
+  return Boolean(validId(body.eventId) && validId(body.deviceId) && Object.hasOwn(TYPES, body.type) && Object.hasOwn(LEDGERS, body.ledgerId) && validDetails);
 }
 export function notificationBody(event) {
-  // 잠금 화면에 금액, 메모 등 금융 상세정보를 노출하지 않는다.
-  return `${LEDGERS[event.ledger]} 가계부에 새로운 ${TYPES[event.type]} 내역이 추가되었습니다.`;
+  // 구버전 앱에서 보낸 내역은 상세정보가 없으므로 기존 안내를 유지한다.
+  if (event.amount == null) return `${LEDGERS[event.ledger]} 가계부에 새로운 ${TYPES[event.type]} 내역이 추가되었습니다.`;
+  const sign = event.type === "income" ? "+" : "-";
+  const amount = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(event.amount);
+  const memo = String(event.memo || "").replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
+  return `${LEDGERS[event.ledger]} · ${TYPES[event.type]} · ${sign} ${amount}원\n${[LEDGERS[event.payer], memo].filter(Boolean).join(" · ")}`;
 }
 async function authenticated(request, secret) {
   if (!secret) return false;
@@ -31,8 +39,9 @@ async function authenticated(request, secret) {
 }
 async function drain(env) {
   await env.DB.prepare("UPDATE deliveries SET sent=0 WHERE sent=2 AND claimed_at<?").bind(Date.now() - 120000).run();
-  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger
+  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger, info.amount, info.payer, info.memo
     FROM deliveries d JOIN subscriptions s ON s.device_id=d.device_id JOIN events e ON e.id=d.event_id
+    LEFT JOIN event_details info ON info.event_id=e.id
     WHERE d.sent=0 AND d.attempts<5 ORDER BY e.created_at LIMIT 10`).all();
   for (const row of results) {
     // 원자적 claim: 요청 처리와 cron이 겹쳐도 같은 알림을 동시에 전송하지 않는다.
@@ -102,10 +111,15 @@ export default {
         if (!existing) {
           const recent = await env.DB.prepare("SELECT count(*) AS n FROM events WHERE created_at>?").bind(Date.now() - 3600000).first();
           if (recent.n >= 120) return reply({ error: "rate limit" }, 429);
-          await env.DB.batch([
+          const statements = [
             env.DB.prepare("INSERT OR IGNORE INTO events VALUES (?, ?, ?, ?, ?)").bind(body.eventId, body.deviceId, body.type, body.ledgerId, Date.now()),
+          ];
+          if (body.details) statements.push(env.DB.prepare("INSERT OR IGNORE INTO event_details VALUES (?, ?, ?, ?)")
+            .bind(body.eventId, body.details.amount, body.details.payer, body.details.memo));
+          statements.push(
             env.DB.prepare("INSERT OR IGNORE INTO deliveries (event_id, device_id) SELECT ?, device_id FROM subscriptions WHERE device_id<>?").bind(body.eventId, body.deviceId)
-          ]);
+          );
+          await env.DB.batch(statements);
         }
         ctx.waitUntil(drain(env));
         return reply({ ok: true });
@@ -119,6 +133,7 @@ export default {
       // 중복 방지 기록은 30일 보관, 푸시 재시도는 최대 5회.
       const cutoff = Date.now() - 30 * 86400000;
       await env.DB.batch([
+        env.DB.prepare("DELETE FROM event_details WHERE event_id IN (SELECT id FROM events WHERE created_at<?)").bind(cutoff),
         env.DB.prepare("DELETE FROM deliveries WHERE event_id IN (SELECT id FROM events WHERE created_at<?)").bind(cutoff),
         env.DB.prepare("DELETE FROM events WHERE created_at<?").bind(cutoff)
       ]);

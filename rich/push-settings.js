@@ -136,7 +136,8 @@
     const eventId = ledgerId + ":" + entry.id;
     const pending = readOutbox();
     if (!pending.some(event => event.eventId === eventId)) {
-      pending.push({ eventId, type: entry.type, ledgerId });
+      pending.push({ eventId, type: entry.type, ledgerId,
+        details: { amount: entry.amount, payer: entry.payer, memo: entry.memo || "" } });
       localStorage.setItem(outboxKey, JSON.stringify(pending));
     }
     flush();
