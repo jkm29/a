@@ -1,0 +1,19 @@
+{
+  "name": "jihyeonje-ledger-push",
+  "account_id": "e52a28428d2fae6edf71ec497b15b534",
+  "main": "worker.js",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "APP_ORIGIN": "https://jkm29.github.io",
+    "APP_URL": "https://jkm29.github.io/a/rich/"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "ledger-push",
+    "database_id": "6b69e284-a56e-4add-9fac-bdce9160c8ff",
+    "migrations_dir": "migrations"
+  }],
+  "triggers": { "crons": ["* * * * *"] }
+}

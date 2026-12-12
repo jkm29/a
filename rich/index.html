@@ -6,6 +6,8 @@
 <title>지현제 가계부</title>
 <link rel="icon" type="image/png" href="icons/icon-32.png" />
 <link rel="apple-touch-icon" href="icons/icon-180.png" />
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#E7F7F8" />
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -557,6 +559,7 @@
         <div class="summary-top-btns">
           <button class="search-btn" id="recurringBtn" aria-label="고정 내역 관리">🔁</button>
           <button class="search-btn" id="searchBtn" aria-label="메모 검색">🔍</button>
+          <button class="search-btn" id="settingsBtn" aria-label="설정" aria-haspopup="dialog" aria-controls="settingsOverlay">⚙️</button>
         </div>
       </div>
       <div class="summary-row" id="summaryRow">
@@ -831,6 +834,29 @@
   </div>
 </div>
 
+<div class="overlay" id="settingsOverlay">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet-header">
+      <button class="close-btn" id="closeSettingsSheet" aria-label="설정 닫기">✕</button>
+      <div class="sheet-handle"></div>
+      <h3 id="settingsTitle">설정</h3>
+    </div>
+    <div class="sheet-body">
+      <h4>새 내역 알림</h4>
+      <p id="notificationStatus" role="status">알림 상태를 확인하고 있습니다.</p>
+      <label for="notificationCode">알림 연결 코드</label>
+      <input id="notificationCode" type="password" autocomplete="off" placeholder="가족에게 공유받은 코드" style="display:block;width:100%;padding:12px;margin:8px 0;border:1px solid var(--border);border-radius:10px;" />
+      <button class="manage-add-btn" id="connectNotifications">알림 연결</button>
+      <p>알림을 받지 않는 기기도 연결 코드를 등록하면 새 내역을 다른 기기에 알려줄 수 있습니다.</p>
+      <button class="manage-confirm-btn" id="enableNotifications" disabled>알림 허용</button>
+      <button class="manage-add-btn" id="disableNotifications" disabled>이 기기 알림 끄기</button>
+      <p id="notificationMessage" role="status" aria-live="polite"></p>
+      <p>새로 추가한 수입·지출·투자 내역만 알려드려요. 수정·삭제는 알리지 않으며, 같은 기기에서 추가한 내역은 알림에서 제외됩니다.</p>
+    </div>
+  </div>
+</div>
+
+<script src="push-config.js"></script>
 <div class="sync-badge" id="syncBadge">동기화됨</div>
 
 <script>
@@ -1182,27 +1208,30 @@ async function addRecurringItemToCurrentMonth(itemId) {
 // 월 문서를 트랜잭션으로 갱신해 사용자 간 동시 추가도 중복되지 않게 한다.
 async function addRecurringEntries(ledgerId, monthKey, items, dismissedIds = []) {
   const ref = db.collection(COLLECTION).doc(monthDocId(ledgerId, monthKey));
-  return db.runTransaction(async tx => {
+  const addedEntries = await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     const data = snap.data() || {};
     const entries = [...(data.entries || [])];
-    let added = 0;
+    const added = [];
     const [year, month] = monthKey.split("-").map(Number);
     const lastDay = new Date(year, month, 0).getDate();
     for (const it of items) {
       if (entries.some(e => e.recurringId === it.id)) continue;
-      entries.push({
+      const entry = {
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2),
         date: `${monthKey}-${String(Math.min(Number(it.day) || 1, lastDay)).padStart(2, "0")}`,
         type: it.type || "expense", amount: Number(it.amount) || 0,
         category: it.category, payer: ledgerId === "shared" ? (it.payer || "jihyeon") : ledgerId,
         memo: it.memo || "", recurringId: it.id, createdAt: Date.now(),
-      });
-      added++;
+      };
+      entries.push(entry);
+      added.push(entry);
     }
     tx.set(ref, { entries, recurringDismissedIds: [...new Set([...(data.recurringDismissedIds || []), ...dismissedIds])] }, { merge: true });
     return added;
   });
+  for (const entry of addedEntries) window.queueLedgerNotification?.(entry, ledgerId);
+  return addedEntries.length;
 }
 
 const recurringDueSeen = new Set();
@@ -3691,6 +3720,7 @@ saveBtn.addEventListener("click", async () => {
   try {
     if (editing) await deleteEntry(editing.original, editing.ledgerId);
     await saveEntry(entry, state.modalTargetLedger);
+    if (!editing) window.queueLedgerNotification?.(entry, state.modalTargetLedger);
     closeModal();
   } catch (err) {
     console.error("저장 실패:", err);
@@ -3820,5 +3850,6 @@ listenAssetMonthValues(ASSET_LEDGER_KEY, state.assetsDate);
 const savedScreen = localStorage.getItem("active_screen");
 if (savedScreen && document.getElementById("screen-" + savedScreen)) switchScreen(savedScreen);
 </script>
+<script src="push-settings.js"></script>
 </body>
 </html>
