@@ -19,16 +19,17 @@ export function validEvent(body) {
   const details = body.details;
   const validDetails = details === undefined || (details && typeof details.amount === "number" &&
     Number.isFinite(details.amount) && details.amount > 0 && details.amount <= Number.MAX_SAFE_INTEGER &&
-    Object.hasOwn(LEDGERS, details.payer) && typeof details.memo === "string" && details.memo.length <= 80);
+    typeof details.category === "string" && details.category.trim().length > 0 && details.category.length <= 80 && typeof details.memo === "string" && details.memo.length <= 80);
   return Boolean(validId(body.eventId) && validId(body.deviceId) && Object.hasOwn(TYPES, body.type) && Object.hasOwn(LEDGERS, body.ledgerId) && validDetails);
 }
 export function notificationBody(event) {
   // 구버전 앱에서 보낸 내역은 상세정보가 없으므로 기존 안내를 유지한다.
   if (event.amount == null) return `${LEDGERS[event.ledger]} 가계부에 새로운 ${TYPES[event.type]} 내역이 추가되었습니다.`;
-  const sign = event.type === "income" ? "+" : "-";
+  const sign = { income: "+", expense: "-", investment: "₩" }[event.type];
   const amount = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(event.amount);
   const memo = String(event.memo || "").replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
-  return `${LEDGERS[event.ledger]} · ${TYPES[event.type]} · ${sign} ${amount}원\n${[LEDGERS[event.payer], memo].filter(Boolean).join(" · ")}`;
+  const category = String(event.category || "기타").replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
+  return `${LEDGERS[event.ledger]} · ${TYPES[event.type]} · ${category}\n${[memo, `${sign} ${amount}원`].filter(Boolean).join(" · ")}`;
 }
 async function authenticated(request, secret) {
   if (!secret) return false;
@@ -39,7 +40,7 @@ async function authenticated(request, secret) {
 }
 async function drain(env) {
   await env.DB.prepare("UPDATE deliveries SET sent=0 WHERE sent=2 AND claimed_at<?").bind(Date.now() - 120000).run();
-  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger, info.amount, info.payer, info.memo
+  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger, info.amount, info.category, info.memo
     FROM deliveries d JOIN subscriptions s ON s.device_id=d.device_id JOIN events e ON e.id=d.event_id
     LEFT JOIN event_details info ON info.event_id=e.id
     WHERE d.sent=0 AND d.attempts<5 ORDER BY e.created_at LIMIT 10`).all();
@@ -115,7 +116,7 @@ export default {
             env.DB.prepare("INSERT OR IGNORE INTO events VALUES (?, ?, ?, ?, ?)").bind(body.eventId, body.deviceId, body.type, body.ledgerId, Date.now()),
           ];
           if (body.details) statements.push(env.DB.prepare("INSERT OR IGNORE INTO event_details VALUES (?, ?, ?, ?)")
-            .bind(body.eventId, body.details.amount, body.details.payer, body.details.memo));
+            .bind(body.eventId, body.details.amount, body.details.category, body.details.memo));
           statements.push(
             env.DB.prepare("INSERT OR IGNORE INTO deliveries (event_id, device_id) SELECT ?, device_id FROM subscriptions WHERE device_id<>?").bind(body.eventId, body.deviceId)
           );

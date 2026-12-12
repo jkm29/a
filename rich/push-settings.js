@@ -136,8 +136,10 @@
     const eventId = ledgerId + ":" + entry.id;
     const pending = readOutbox();
     if (!pending.some(event => event.eventId === eventId)) {
+      const categories = window.categoriesForLedger?.(ledgerId)?.[entry.type] || [];
+      const category = String(categories.find(item => item.id === entry.category)?.label || "기타").slice(0, 80);
       pending.push({ eventId, type: entry.type, ledgerId,
-        details: { amount: entry.amount, payer: entry.payer, memo: entry.memo || "" } });
+        details: { amount: entry.amount, category, memo: entry.memo || "" } });
       localStorage.setItem(outboxKey, JSON.stringify(pending));
     }
     flush();
