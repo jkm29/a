@@ -4,6 +4,13 @@ Cloudflare Workers + D1 무료 플랜과 표준 Web Push를 사용한다. Fireba
 보안 규칙은 변경하지 않는다. 서버에는 금액·메모를 전송하지 않으며 구독 정보와
 내역 ID·가계부·내역 종류만 저장한다.
 
+## 운영 상태
+
+가계부 전용 Worker와 D1에 배포되어 있다. 재배포에는 기존 DB ID와
+Cloudflare에 저장된 VAPID 키·연결 코드를 그대로 사용한다.
+아래 절차는 새 환경에 처음 설치할 때만 적용한다. 기존 VAPID 키를 바꾸면
+모든 기기를 다시 구독해야 한다.
+
 ## 배포
 
 1. Cloudflare API 토큰을 클라우드 환경 비밀값 `CLOUDFLARE_API_TOKEN`으로 등록한다.

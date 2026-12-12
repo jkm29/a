@@ -39,6 +39,7 @@ async function drain(env) {
     const claim = await env.DB.prepare("UPDATE deliveries SET sent=2, attempts=attempts+1, claimed_at=? WHERE event_id=? AND device_id=? AND sent=0")
       .bind(Date.now(), row.event_id, row.device_id).run();
     if (!claim.meta.changes) continue;
+    let phase = "encrypt";
     try {
       const details = webpush.generateRequestDetails(JSON.parse(row.subscription), JSON.stringify({ body: notificationBody(row), tag: row.event_id }), {
         TTL: 3600,
@@ -46,12 +47,18 @@ async function drain(env) {
       });
       // 저장된 endpoint도 전송 전에 허용 목록을 검증한다.
       if (!validSubscription(JSON.parse(row.subscription))) throw new Error("invalid subscription");
-      const response = await fetch(details.endpoint, { method: "POST", headers: details.headers, body: details.body, redirect: "error", signal: AbortSignal.timeout(10000) });
+      phase = "send";
+      const response = await fetch(details.endpoint, { method: "POST", headers: details.headers, body: details.body, redirect: "manual", signal: AbortSignal.timeout(10000) });
       if (response.status === 404 || response.status === 410) {
         await env.DB.prepare("DELETE FROM subscriptions WHERE device_id=?").bind(row.device_id).run();
-      } else if (!response.ok) throw new Error("push rejected");
+      } else if (!response.ok) {
+        console.warn("push_provider_rejected", response.status);
+        throw new Error("push rejected");
+      }
       await env.DB.prepare("UPDATE deliveries SET sent=1 WHERE event_id=? AND device_id=?").bind(row.event_id, row.device_id).run();
-    } catch {
+    } catch (error) {
+      // 구독 URL, 키, 연결 코드는 로그에 남기지 않는다.
+      console.warn("push_delivery_failed", phase, error?.name || "Error");
       await env.DB.prepare("UPDATE deliveries SET sent=0 WHERE event_id=? AND device_id=?").bind(row.event_id, row.device_id).run();
     }
   }
