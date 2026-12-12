@@ -11,8 +11,15 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <style>
+  @font-face{
+    font-family: "MapleSaemmul";
+    src: url("fonts/MapleSaemmul.ttf") format("truetype");
+    font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+  }
   :root{
-    --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-system: "MapleSaemmul", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --bg: #E7F7F8;
     --card: #FFFFFF;
     --text: #1F2E2A;
@@ -3803,6 +3810,9 @@ document.getElementById("searchBtn").addEventListener("click", openSearch);
 document.getElementById("closeSearchSheet").addEventListener("click", closeSearch);
 searchOverlay.addEventListener("click", (e) => { if (e.target === searchOverlay) closeSearch(); });
 searchInput.addEventListener("input", renderSearchResults);
+
+// 웹폰트가 준비되면 달력 금액의 폭을 새 글꼴로 다시 계산한다.
+document.fonts.ready.then(() => renderCalendar());
 
 /* ====================== 초기화 ====================== */
 renderLedgerToggle();
