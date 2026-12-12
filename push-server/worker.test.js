@@ -5,11 +5,12 @@ import { readFileSync } from "node:fs";
 import webpush from "web-push";
 import { createECDH, randomBytes } from "node:crypto";
 import vm from "node:vm";
-import worker, { validSubscription, validEvent } from "./worker.js";
+import worker, { validSubscription, validEvent, notificationBody } from "./worker.js";
 
 function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("migrations/0001_push.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("migrations/0002_notification_details.sql", import.meta.url), "utf8"));
   const prepare = sql => {
     let args = [];
     const statement = db.prepare(sql);
@@ -34,6 +35,29 @@ function subscription() {
   const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
   return { endpoint: "https://fcm.googleapis.com/fcm/send/test", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } };
 }
+test("알림은 가계부·유형·카테고리와 메모·부호·금액 두 줄로 표시", () => {
+  assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급" }), "공용 · 수입 · 급여\n월급 · + 50,000원");
+  assert.equal(notificationBody({ ledger: "hyeonje", type: "expense", amount: 12000, category: "식비", memo: "점심\n식사" }), "현제 · 지출 · 식비\n점심 식사 · - 12,000원");
+  assert.equal(notificationBody({ ledger: "shared", type: "investment", amount: 100000, category: "주식", memo: "" }), "공용 · 투자 · 주식\n₩ 100,000원");
+  assert.equal(notificationBody({ ledger: "shared", type: "expense" }), "공용 가계부에 새로운 지출 내역이 추가되었습니다.");
+});
+test("새 상세정보 저장·중복 방지 및 구버전 호환", async () => {
+  const { request, pending, db } = setup();
+  const event = { deviceId: "sender", eventId: "shared:details", type: "income", ledgerId: "shared", details: { amount: 50000, category: "급여", memo: "월급" } };
+  assert.equal((await request("/events", event)).status, 200);
+  await Promise.all(pending.splice(0));
+  const detail = db.prepare("SELECT * FROM event_details WHERE event_id=?").get(event.eventId);
+  assert.equal(detail.amount, 50000); assert.equal(detail.category, "급여"); assert.equal(detail.memo, "월급");
+  assert.equal((await request("/events", { ...event, details: { ...event.details, amount: 999 } })).status, 200);
+  await Promise.all(pending.splice(0));
+  assert.equal(db.prepare("SELECT amount FROM event_details WHERE event_id=?").get(event.eventId).amount, 50000);
+  for (const details of [{ ...event.details, amount: -1 }, { ...event.details, amount: "50000" }, { ...event.details, category: "" }, { ...event.details, memo: "x".repeat(81) }]) {
+    assert.equal((await request("/events", { ...event, details })).status, 400);
+  }
+  const { details, ...oldEvent } = event;
+  assert.equal((await request("/events", { ...oldEvent, eventId: "shared:old-client" })).status, 200);
+  await Promise.all(pending.splice(0));
+});
 test("구독은 알려진 HTTPS 푸시 공급자만 허용", () => {
   const value = subscription();
   assert.equal(validSubscription(value), true);
