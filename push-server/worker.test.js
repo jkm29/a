@@ -11,6 +11,7 @@ function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("migrations/0001_push.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("migrations/0002_notification_details.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("migrations/0003_notification_payers.sql", import.meta.url), "utf8"));
   const prepare = sql => {
     let args = [];
     const statement = db.prepare(sql);
@@ -35,23 +36,42 @@ function subscription() {
   const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
   return { endpoint: "https://fcm.googleapis.com/fcm/send/test", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } };
 }
-test("알림은 가계부·유형·카테고리와 메모·부호·금액 두 줄로 표시", () => {
-  assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급" }), "공용 · 수입 · 급여\n월급 · + 50,000원");
-  assert.equal(notificationBody({ ledger: "hyeonje", type: "expense", amount: 12000, category: "식비", memo: "점심\n식사" }), "현제 · 지출 · 식비\n점심 식사 · - 12,000원");
-  assert.equal(notificationBody({ ledger: "shared", type: "investment", amount: 100000, category: "주식", memo: "" }), "공용 · 투자 · 주식\n₩ 100,000원");
+test("공용 결제자·결제자 없음·개인 가계부 및 메모 유무별 새 알림 형식", () => {
+  assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급", payer: "jihyeon" }), "공용 가계부 [수입 · 지현]\n급여 (월급)  + 50,000원");
+  assert.equal(notificationBody({ ledger: "hyeonje", type: "expense", amount: 12000, category: "식비", memo: "점심\n식사" }), "현제 가계부 [지출]\n식비 (점심 식사)  - 12,000원");
+  assert.equal(notificationBody({ ledger: "shared", type: "investment", amount: 100000, category: "주식", memo: "" }), "공용 가계부 [투자]\n주식  ₩ 100,000원");
   assert.equal(notificationBody({ ledger: "shared", type: "expense" }), "공용 가계부에 새로운 지출 내역이 추가되었습니다.");
+  assert.equal(notificationBody({ ledger: "shared", type: "expense", amount: 32960, category: "식료품", memo: "", payer: "hyeonje" }), "공용 가계부 [지출 · 현제]\n식료품  - 32,960원");
+  assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급" }), "공용 가계부 [수입]\n급여 (월급)  + 50,000원");
+});
+test("입력 기기는 실제 공용 결제자와 카테고리 이름을 알림 큐에 전달", () => {
+  const source = readFileSync(new URL("../rich/push-settings.js", import.meta.url), "utf8");
+  const queueSource = source.slice(source.indexOf("  window.queueLedgerNotification ="), source.indexOf('  window.addEventListener("online"'));
+  let pending = [];
+  const context = vm.createContext({
+    configured: true, codeKey: "code", outboxKey: "outbox", readOutbox: () => pending, flush: () => {},
+    localStorage: { getItem: () => "family-code", setItem: (key, value) => { pending = JSON.parse(value); } },
+    window: { categoriesForLedger: () => ({ income: [{ id: "salary", label: "급여" }] }) }
+  });
+  vm.runInContext(queueSource, context);
+  context.window.queueLedgerNotification({ id: "new", type: "income", category: "salary", amount: 50000, memo: "월급", payer: "hyeonje" }, "shared");
+  assert.equal(pending[0].details.payer, "hyeonje");
+  assert.equal(pending[0].details.category, "급여");
+  context.window.queueLedgerNotification({ id: "personal", type: "income", category: "salary", amount: 50000, payer: "hyeonje" }, "hyeonje");
+  assert.equal(pending[1].details.payer, "");
 });
 test("새 상세정보 저장·중복 방지 및 구버전 호환", async () => {
   const { request, pending, db } = setup();
-  const event = { deviceId: "sender", eventId: "shared:details", type: "income", ledgerId: "shared", details: { amount: 50000, category: "급여", memo: "월급" } };
+  const event = { deviceId: "sender", eventId: "shared:details", type: "income", ledgerId: "shared", details: { amount: 50000, category: "급여", memo: "월급", payer: "jihyeon" } };
   assert.equal((await request("/events", event)).status, 200);
   await Promise.all(pending.splice(0));
   const detail = db.prepare("SELECT * FROM event_details WHERE event_id=?").get(event.eventId);
+  assert.equal(db.prepare("SELECT payer FROM event_payers WHERE event_id=?").get(event.eventId).payer, "jihyeon");
   assert.equal(detail.amount, 50000); assert.equal(detail.category, "급여"); assert.equal(detail.memo, "월급");
   assert.equal((await request("/events", { ...event, details: { ...event.details, amount: 999 } })).status, 200);
   await Promise.all(pending.splice(0));
   assert.equal(db.prepare("SELECT amount FROM event_details WHERE event_id=?").get(event.eventId).amount, 50000);
-  for (const details of [{ ...event.details, amount: -1 }, { ...event.details, amount: "50000" }, { ...event.details, category: "" }, { ...event.details, memo: "x".repeat(81) }]) {
+  for (const details of [{ ...event.details, payer: "invalid" }, { ...event.details, amount: -1 }, { ...event.details, amount: "50000" }, { ...event.details, category: "" }, { ...event.details, memo: "x".repeat(81) }]) {
     assert.equal((await request("/events", { ...event, details })).status, 400);
   }
   const { details, ...oldEvent } = event;
