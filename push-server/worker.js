@@ -19,7 +19,8 @@ export function validEvent(body) {
   const details = body.details;
   const validDetails = details === undefined || (details && typeof details.amount === "number" &&
     Number.isFinite(details.amount) && details.amount > 0 && details.amount <= Number.MAX_SAFE_INTEGER &&
-    typeof details.category === "string" && details.category.trim().length > 0 && details.category.length <= 80 && typeof details.memo === "string" && details.memo.length <= 80);
+    typeof details.category === "string" && details.category.trim().length > 0 && details.category.length <= 80 && typeof details.memo === "string" && details.memo.length <= 80 &&
+    (details.payer == null || details.payer === "" || Object.hasOwn(LEDGERS, details.payer)));
   return Boolean(validId(body.eventId) && validId(body.deviceId) && Object.hasOwn(TYPES, body.type) && Object.hasOwn(LEDGERS, body.ledgerId) && validDetails);
 }
 export function notificationBody(event) {
@@ -29,7 +30,9 @@ export function notificationBody(event) {
   const amount = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(event.amount);
   const memo = String(event.memo || "").replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
   const category = String(event.category || "기타").replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
-  return `${LEDGERS[event.ledger]} · ${TYPES[event.type]} · ${category}\n${[memo, `${sign} ${amount}원`].filter(Boolean).join(" · ")}`;
+  const payer = event.ledger === "shared" ? LEDGERS[event.payer] : "";
+  const label = [TYPES[event.type], payer].filter(Boolean).join(" · ");
+  return `${LEDGERS[event.ledger]} 가계부 [${label}]\n${category}${memo ? ` (${memo})` : ""}  ${sign} ${amount}원`;
 }
 async function authenticated(request, secret) {
   if (!secret) return false;
@@ -40,9 +43,10 @@ async function authenticated(request, secret) {
 }
 async function drain(env) {
   await env.DB.prepare("UPDATE deliveries SET sent=0 WHERE sent=2 AND claimed_at<?").bind(Date.now() - 120000).run();
-  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger, info.amount, info.category, info.memo
+  const { results } = await env.DB.prepare(`SELECT d.event_id, d.device_id, s.subscription, e.type, e.ledger, info.amount, info.category, info.memo, p.payer
     FROM deliveries d JOIN subscriptions s ON s.device_id=d.device_id JOIN events e ON e.id=d.event_id
     LEFT JOIN event_details info ON info.event_id=e.id
+    LEFT JOIN event_payers p ON p.event_id=e.id
     WHERE d.sent=0 AND d.attempts<5 ORDER BY e.created_at LIMIT 10`).all();
   for (const row of results) {
     // 원자적 claim: 요청 처리와 cron이 겹쳐도 같은 알림을 동시에 전송하지 않는다.
@@ -117,6 +121,8 @@ export default {
           ];
           if (body.details) statements.push(env.DB.prepare("INSERT OR IGNORE INTO event_details VALUES (?, ?, ?, ?)")
             .bind(body.eventId, body.details.amount, body.details.category, body.details.memo));
+          if (body.details?.payer && body.ledgerId === "shared") statements.push(env.DB.prepare("INSERT OR IGNORE INTO event_payers VALUES (?, ?)")
+            .bind(body.eventId, body.details.payer));
           statements.push(
             env.DB.prepare("INSERT OR IGNORE INTO deliveries (event_id, device_id) SELECT ?, device_id FROM subscriptions WHERE device_id<>?").bind(body.eventId, body.deviceId)
           );
@@ -134,6 +140,7 @@ export default {
       // 중복 방지 기록은 30일 보관, 푸시 재시도는 최대 5회.
       const cutoff = Date.now() - 30 * 86400000;
       await env.DB.batch([
+        env.DB.prepare("DELETE FROM event_payers WHERE event_id IN (SELECT id FROM events WHERE created_at<?)").bind(cutoff),
         env.DB.prepare("DELETE FROM event_details WHERE event_id IN (SELECT id FROM events WHERE created_at<?)").bind(cutoff),
         env.DB.prepare("DELETE FROM deliveries WHERE event_id IN (SELECT id FROM events WHERE created_at<?)").bind(cutoff),
         env.DB.prepare("DELETE FROM events WHERE created_at<?").bind(cutoff)
