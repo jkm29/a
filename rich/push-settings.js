@@ -139,7 +139,7 @@
       const categories = window.categoriesForLedger?.(ledgerId)?.[entry.type] || [];
       const category = String(categories.find(item => item.id === entry.category)?.label || "기타").slice(0, 80);
       pending.push({ eventId, type: entry.type, ledgerId,
-        details: { amount: entry.amount, category, memo: entry.memo || "",
+        details: { amount: entry.amount, category, memo: entry.memo || "", date: entry.date,
           payer: ledgerId === "shared" ? (entry.payer || "") : "" } });
       localStorage.setItem(outboxKey, JSON.stringify(pending));
     }

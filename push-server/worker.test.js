@@ -5,13 +5,14 @@ import { readFileSync } from "node:fs";
 import webpush from "web-push";
 import { createECDH, randomBytes } from "node:crypto";
 import vm from "node:vm";
-import worker, { validSubscription, validEvent, notificationBody } from "./worker.js";
+import worker, { validSubscription, validEvent, notificationBody, formatEntryDate } from "./worker.js";
 
 function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("migrations/0001_push.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("migrations/0002_notification_details.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("migrations/0003_notification_payers.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("migrations/0004_notification_dates.sql", import.meta.url), "utf8"));
   const prepare = sql => {
     let args = [];
     const statement = db.prepare(sql);
@@ -36,6 +37,14 @@ function subscription() {
   const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
   return { endpoint: "https://fcm.googleapis.com/fcm/send/test", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } };
 }
+test("내역 날짜는 월/일 (요일)로 표시하고 유효하지 않은 날짜를 거부", () => {
+  assert.equal(formatEntryDate("2030-01-02"), "1/2 (수)");
+  assert.equal(formatEntryDate("2024-02-29"), "2/29 (목)");
+  assert.equal(formatEntryDate("2026-03-08"), "3/8 (일)");
+  for (const date of ["2025-02-29", "2026-02-30", "2026-13-01", "2030-1-2", "", null]) assert.equal(formatEntryDate(date), "");
+  assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급", payer: "jihyeon", entry_date: "2030-01-02" }), "공용 가계부 [수입 · 지현]\n1/2 (수) · 급여 (월급)  + 50,000원");
+  assert.equal(notificationBody({ ledger: "shared", type: "investment", amount: 2000000, category: "ISA", memo: "", entry_date: "2024-02-29" }), "공용 가계부 [투자]\n2/29 (목) · ISA  ₩ 2,000,000원");
+});
 test("공용 결제자·결제자 없음·개인 가계부 및 메모 유무별 새 알림 형식", () => {
   assert.equal(notificationBody({ ledger: "shared", type: "income", amount: 50000, category: "급여", memo: "월급", payer: "jihyeon" }), "공용 가계부 [수입 · 지현]\n급여 (월급)  + 50,000원");
   assert.equal(notificationBody({ ledger: "hyeonje", type: "expense", amount: 12000, category: "식비", memo: "점심\n식사" }), "현제 가계부 [지출]\n식비 (점심 식사)  - 12,000원");
@@ -54,7 +63,8 @@ test("입력 기기는 실제 공용 결제자와 카테고리 이름을 알림 
     window: { categoriesForLedger: () => ({ income: [{ id: "salary", label: "급여" }] }) }
   });
   vm.runInContext(queueSource, context);
-  context.window.queueLedgerNotification({ id: "new", type: "income", category: "salary", amount: 50000, memo: "월급", payer: "hyeonje" }, "shared");
+  context.window.queueLedgerNotification({ id: "new", type: "income", category: "salary", amount: 50000, memo: "월급", payer: "hyeonje", date: "2030-01-02" }, "shared");
+  assert.equal(pending[0].details.date, "2030-01-02");
   assert.equal(pending[0].details.payer, "hyeonje");
   assert.equal(pending[0].details.category, "급여");
   context.window.queueLedgerNotification({ id: "personal", type: "income", category: "salary", amount: 50000, payer: "hyeonje" }, "hyeonje");
@@ -62,16 +72,17 @@ test("입력 기기는 실제 공용 결제자와 카테고리 이름을 알림 
 });
 test("새 상세정보 저장·중복 방지 및 구버전 호환", async () => {
   const { request, pending, db } = setup();
-  const event = { deviceId: "sender", eventId: "shared:details", type: "income", ledgerId: "shared", details: { amount: 50000, category: "급여", memo: "월급", payer: "jihyeon" } };
+  const event = { deviceId: "sender", eventId: "shared:details", type: "income", ledgerId: "shared", details: { amount: 50000, category: "급여", memo: "월급", payer: "jihyeon", date: "2030-01-02" } };
   assert.equal((await request("/events", event)).status, 200);
   await Promise.all(pending.splice(0));
   const detail = db.prepare("SELECT * FROM event_details WHERE event_id=?").get(event.eventId);
   assert.equal(db.prepare("SELECT payer FROM event_payers WHERE event_id=?").get(event.eventId).payer, "jihyeon");
+  assert.equal(db.prepare("SELECT entry_date FROM event_dates WHERE event_id=?").get(event.eventId).entry_date, "2030-01-02");
   assert.equal(detail.amount, 50000); assert.equal(detail.category, "급여"); assert.equal(detail.memo, "월급");
   assert.equal((await request("/events", { ...event, details: { ...event.details, amount: 999 } })).status, 200);
   await Promise.all(pending.splice(0));
   assert.equal(db.prepare("SELECT amount FROM event_details WHERE event_id=?").get(event.eventId).amount, 50000);
-  for (const details of [{ ...event.details, payer: "invalid" }, { ...event.details, amount: -1 }, { ...event.details, amount: "50000" }, { ...event.details, category: "" }, { ...event.details, memo: "x".repeat(81) }]) {
+  for (const details of [{ ...event.details, date: "2025-02-29" }, { ...event.details, payer: "invalid" }, { ...event.details, amount: -1 }, { ...event.details, amount: "50000" }, { ...event.details, category: "" }, { ...event.details, memo: "x".repeat(81) }]) {
     assert.equal((await request("/events", { ...event, details })).status, 400);
   }
   const { details, ...oldEvent } = event;
