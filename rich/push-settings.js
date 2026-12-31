@@ -1,4 +1,4 @@
-(() => {
+function initializeLedgerPush() {
   "use strict";
   const config = window.LEDGER_PUSH_CONFIG || {};
   const server = (config.serverUrl || "").replace(/\/$/, "");
@@ -149,4 +149,4 @@
   window.addEventListener("online", flush);
   window.addEventListener("pageshow", flush);
   flush();
-})();
+}
