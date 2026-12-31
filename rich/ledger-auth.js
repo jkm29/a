@@ -55,6 +55,20 @@ function lockLedger() {
     });
   };
 
+  // UI guard only. Firestore rules remain the security boundary.
+  const memberDigests = new Set([
+    "b5d1240c88fd876edf6cb1999a8fd698a888298236ed2e2e3e3a50bf95a53e49",
+    "c7b83bff8cd7d9fe12cecf4232d4d8ba24da9af8072e4d7d14af84ba8ae48503",
+  ]);
+  async function isFamilyAccount(user) {
+    if (!user.email || !user.emailVerified) return false;
+    const token = await user.getIdTokenResult();
+    if (token.signInProvider !== "google.com") return false;
+    const data = new TextEncoder().encode("ledger-v1:" + user.email.toLowerCase());
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    return memberDigests.has(Array.from(bytes, n => n.toString(16).padStart(2, "0")).join(""));
+  }
+
   let denied = false;
   auth.onAuthStateChanged(async user => {
     const attempt = ++generation;
@@ -63,6 +77,10 @@ function lockLedger() {
     login.disabled = true;
     status.textContent = "가계부 접근 권한을 확인하고 있어요.";
     try {
+      if (!await isFamilyAccount(user)) {
+        throw Object.assign(new Error("Account not permitted"), { code: "permission-denied" });
+      }
+      if (generation !== attempt) return;
       // Get a non-financial document from the server. A missing document is OK
       // only when the server permits this read under the ledger rules.
       await db.collection(COLLECTION).doc("_access").get({ source: "server" });
