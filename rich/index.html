@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#E7F7F8" />
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <style>
@@ -534,9 +535,23 @@
     border-radius:999px; opacity:0; pointer-events:none; transition: opacity .25s; z-index:60;
   }
   .sync-badge.show{ opacity:0.85; }
+  body.locked > :not(#loginPanel) { display:none !important; }
+  body:not(.locked) #loginPanel, #loginPanel [hidden] { display:none !important; }
+  #loginPanel { margin:18vh auto 0; width:min(90%,360px); background:white; text-align:center;
+    padding:32px 24px; border-radius:24px; box-shadow:var(--shadow); }
+  #loginPanel h1 { font-size:21px; margin:14px 0; }
+  #loginStatus { font-size:15px; line-height:1.6; word-break:keep-all; margin-bottom:20px; }
+  #loginPanel button { width:100%; }
 </style>
 </head>
-<body>
+<body class="locked">
+<section id="loginPanel" aria-labelledby="loginTitle">
+  <img src="icons/icon-180.png" width="76" height="76" alt="">
+  <h1 id="loginTitle">지현제네 가계부</h1>
+  <p id="loginStatus" role="status">로그인 상태를 확인하고 있어요.</p>
+  <button id="googleLogin" class="manage-confirm-btn" disabled>Google 계정으로 로그인</button>
+  <button id="retryLogin" class="manage-add-btn" hidden>다시 시도</button>
+</section>
 <div id="app">
 
   <div class="topbar">
@@ -842,6 +857,9 @@
       <h3 id="settingsTitle">설정</h3>
     </div>
     <div class="sheet-body">
+      <h4>로그인 계정</h4>
+      <p id="ledgerAccount"></p>
+      <button id="ledgerLogout" class="manage-add-btn">로그아웃</button>
       <h4>새 내역 알림</h4>
       <p id="notificationStatus" role="status">알림 상태를 확인하고 있습니다.</p>
       <label for="notificationCode">알림 연결 코드</label>
@@ -870,8 +888,8 @@ const firebaseConfig = {
   projectId: "family-meeting-log"
 };
 
-firebase.initializeApp(firebaseConfig);
-const db = firebase.firestore();
+const ledgerApp = firebase.initializeApp(firebaseConfig, "ledger");
+const db = ledgerApp.firestore();
 const COLLECTION = "ledger_v1"; // 문서: {ledgerId}_{YYYY-MM} (예: jihyeon_2026-08)
 const ASSET_COLLECTION = "asset_v1"; // 자산 분류/세부항목 구조 및 월별 금액 저장
 // 문서: {ledgerId}_structure → { categories: [{id,label}], items: [{id,categoryId,label}] }
@@ -1129,6 +1147,7 @@ function listenCalendarMonth(ledgerId, dateObj) {
     renderMonthSummary();
     flashSync();
   }, (err) => {
+    if (err.code === "permission-denied") return lockLedger();
     console.error("Firestore listen error (calendar):", err);
   });
 }
@@ -1142,6 +1161,7 @@ function listenDashboardMonth(ledgerId, dateObj) {
     renderDashboard();
     flashSync();
   }, (err) => {
+    if (err.code === "permission-denied") return lockLedger();
     console.error("Firestore listen error (dashboard):", err);
   });
 }
@@ -1173,6 +1193,7 @@ function listenRecurringItems(ledgerId) {
     state.recurringItems = (data && data.items) || [];
     checkRecurringDue();
   }, (err) => {
+    if (err.code === "permission-denied") return lockLedger();
     console.error("Firestore listen error (recurring):", err);
   });
 }
@@ -1343,6 +1364,7 @@ function listenAssetStructure(ledgerId) {
     }
     renderAssetsScreen();
   }, (err) => {
+    if (err.code === "permission-denied") return lockLedger();
     console.error("Firestore listen error (asset structure):", err);
   });
 }
@@ -1357,6 +1379,7 @@ function listenAssetMonthValues(ledgerId, dateObj) {
     renderAssetsScreen();
     flashSync();
   }, (err) => {
+    if (err.code === "permission-denied") return lockLedger();
     console.error("Firestore listen error (asset values):", err);
   });
 }
@@ -3835,6 +3858,7 @@ searchOverlay.addEventListener("click", (e) => { if (e.target === searchOverlay)
 searchInput.addEventListener("input", renderSearchResults);
 
 /* ====================== 초기화 ====================== */
+function startLedger() {
 renderLedgerToggle();
 updateLedgerToggleVisibility("calendar");
 updateDashTypeVisibility();
@@ -3849,7 +3873,9 @@ listenAssetMonthValues(ASSET_LEDGER_KEY, state.assetsDate);
 
 const savedScreen = localStorage.getItem("active_screen");
 if (savedScreen && document.getElementById("screen-" + savedScreen)) switchScreen(savedScreen);
+}
 </script>
-<script src="push-settings.js?v=4"></script>
+<script src="push-settings.js?v=5"></script>
+<script src="ledger-auth.js"></script>
 </body>
 </html>

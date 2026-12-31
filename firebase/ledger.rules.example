@@ -1,0 +1,20 @@
+// Insert inside match /databases/{database}/documents.
+// Remove any overlapping public grants, including recursive wildcards.
+function ledgerMember() {
+  return request.auth != null
+    && request.auth.token.firebase.sign_in_provider == "google.com"
+    && request.auth.token.email_verified == true
+    && request.auth.token.email in [
+      "REPLACE_WITH_VERIFIED_EMAIL",
+      "REPLACE_WITH_VERIFIED_EMAIL"
+    ];
+}
+match /ledger_v1/{id} {
+  allow read, write: if ledgerMember();
+}
+match /asset_v1/{id} {
+  allow read, write: if ledgerMember();
+}
+match /recurring_v1/{id} {
+  allow read, write: if ledgerMember();
+}
